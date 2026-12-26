@@ -16,7 +16,7 @@ Open `project.godot` in Godot 4.7.2 and press **F5**. You can also run `godot --
 | Rotate | Q / W, Z / X or up arrow |
 | Soft drop | S or down arrow |
 | Hard drop | Space |
-| Read a joker | Hover or click its portrait |
+| Read a joker | Hover its portrait in the market or during play. Click during play to keep the description visible. |
 | Pause or go back | Escape |
 | Mute music and effects | M or the speaker icon |
 
@@ -28,7 +28,9 @@ The deck starts with four of each of seven shapes. Take your time choosing a car
 
 Each placement earns 10 base points. The starting Familiar adds another 10. Clearing one to four rows adds 100, 280, 520 or 880 points. Consecutive clears add 50 per extra step. Gilded cards add 25 before joker multipliers. Round three starts with rubble, round six speeds up gravity and round nine adds rubble and disables redraws.
 
-![Jokers and a gilded card at the Night Market](docs/shop.png)
+The round summary shows your score, payout and banked sparks. Click **Visit Night Market** or press **Enter** to continue. The gold balance in the upper right tracks your spending. Hover over an owned joker to read its ability before deciding what to sell.
+
+![Joker ability and current balance at the Night Market](docs/shop.png)
 
 At the Night Market, spend coins on up to four simultaneous jokers from a pool of 12. You can sell a joker, reroll offers, gild a card or pay two coins to add or cut one plain card per visit. Deck changes and jokers last until the run ends.
 

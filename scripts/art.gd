@@ -184,3 +184,33 @@ func joker(pos, j, scale_by = 1., angle = 0.):
 	draw_texture_rect(portraits[j], Rect2(-50, -50, 100, 100), false)
 	title(Game.JOKERS[j][0], 0, 63, 23, INK)
 	draw_set_transform(Vector2.ZERO)
+
+
+func coin(x, y):
+	slab(x - 19, y - 17, 38, 38, Color("b66a38"), 8)
+	slab(x - 19, y - 20, 38, 38, GOLD, 8)
+	slab(x - 14, y - 15, 28, 28, Color("e79636"), 7)
+	title("$", x, y - 3, 31, CREAM)
+	star(x - 14, y - 14, 6, CREAM)
+
+
+# Size the popover to its contents and keep the pointer aligned with its card.
+func info_box(anchor, tip_y, heading, text):
+	var w = maxf(260, BODY.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 19).x + 44)
+	var x = clampf(anchor - w / 2, 32, 1248 - w)
+	var y = tip_y - 85
+	panel(x, y, w, 72, TEAL, INK)
+	title(heading, x + w / 2, y + 20, 28, TEAL)
+	small(text, x + w / 2, y + 49, 19, CREAM)
+	for i in 5:
+		box(anchor - 10 + 2 * i, tip_y - 14 + 3 * i, 20 - 4 * i, 3, TEAL)
+
+
+func description(text, x, y, width):
+	var size = 18
+	if BODY.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x <= width:
+		small(text, x, y, size, CREAM)
+		return
+	var split = text.rfind(" ", text.length() / 2 + 2)
+	small(text.left(split), x, y - 11, size, CREAM)
+	small(text.substr(split + 1), x, y + 11, size, CREAM)

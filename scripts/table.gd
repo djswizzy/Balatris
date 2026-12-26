@@ -13,6 +13,14 @@ var notice = ""
 var pick_discard = false
 var particles = []
 var inspected = 0
+# Keep the finished board visible while the run has already banked its rewards.
+var cleared = {}
+var clear_time = 0.0
+const REVEAL_START = 0.55
+const REVEAL_END = 0.98
+const FADE_DURATION = 0.2
+var fade_out = 0.0
+var fade_in = 0.0
 var music = AudioStreamPlayer.new()
 var effects = AudioStreamPlayer.new()
 var cues = {
@@ -48,6 +56,10 @@ func change(dest):
 	if dest == "pause":
 		game.save()
 	screen = dest
+	cleared = {}
+	clear_time = 0.0
+	fade_out = 0.0
+	fade_in = 0.0
 	pick_discard = false
 	inspected = 0
 	repeat = 0.
@@ -78,6 +90,15 @@ func close_game():
 
 func _process(dt):
 	clock += dt
+	if screen == "clear":
+		clear_time += dt
+		if fade_out > 0:
+			fade_out += dt
+			if fade_out >= FADE_DURATION:
+				change("result" if game.s.is_empty() else "shop")
+				fade_in = FADE_DURATION
+	else:
+		fade_in = maxf(0.0, fade_in - dt)
 	flash = maxf(0., flash - dt)
 	pointer = get_local_mouse_position()
 	for p in particles:
@@ -114,15 +135,16 @@ func _process(dt):
 func place():
 	var s = game.s
 	var at = s.pos
+	var previous_stars = game.profile.stars
 	game.lock()
 	cue(
 		"reward" if game.last_rows.size() or game.s.is_empty() or game.s.phase == "shop" else "drop"
 	)
-	if game.s.is_empty():
+	if s.phase == "shop" or (game.s.is_empty() and game.final.win):
+		change("clear")
+		cleared = {"board": s, "sparks": game.profile.stars - previous_stars}
+	elif game.s.is_empty():
 		change("result")
-		return
-	if s.phase == "shop":
-		change("shop")
 		return
 	flash = 1.12
 	notice = "+%d" % game.last_gain
@@ -151,6 +173,9 @@ func act(action, arg = -1):
 	if action not in ["drop", "mute", "inspect"]:
 		cue("reward" if action in ["buy", "perk", "gild"] else "pick")
 	match action:
+		"continue":
+			fade_out = 0.001
+			hits.clear()
 		"mute":
 			game.profile.muted = not game.profile.get("muted", false)
 			music.stream_paused = game.profile.muted
@@ -218,6 +243,8 @@ func act(action, arg = -1):
 
 
 func _input(e):
+	if fade_in > 0 or fade_out > 0:
+		return
 	if e is InputEventMouseButton and e.pressed:
 		for i in range(hits.size() - 1, -1, -1):
 			var hit = hits[i]
@@ -232,6 +259,10 @@ func _input(e):
 	var k = e.keycode
 	if k == KEY_M:
 		act("mute")
+		return
+	if screen == "clear":
+		if k in [KEY_ENTER, KEY_KP_ENTER] and clear_time >= REVEAL_END:
+			act("continue")
 		return
 	if k == KEY_ESCAPE:
 		match screen:
@@ -283,7 +314,9 @@ func _draw():
 		"menu":
 			menu()
 		"play":
-			play()
+			play(game.s)
+		"clear":
+			round_clear()
 		"shop":
 			shop()
 		"deck":
@@ -317,6 +350,9 @@ func _draw():
 		else:
 			for r in [9, 14]:
 				draw_arc(Vector2(1241, 34), r, -.8, .8, 8, tint, 2)
+	if fade_in > 0 or fade_out > 0:
+		hits.clear()
+		box(0, 0, 1280, 800, Color(INK, smoothstep(0., FADE_DURATION, maxf(fade_in, fade_out))))
 	var hovering = false
 	for hit in hits:
 		if hit[0].has_point(pointer):
@@ -374,8 +410,8 @@ func menu():
 	small("Best  %d" % game.profile.best, 669, 747, 19, CREAM, 1)
 
 
-func play():
-	var s = game.s
+func play(s):
+	var target = Game.TARGETS[s.stage - 1]
 	logo(251, 43, 332)
 	panel(84, 149, 334, 234)
 	title("ROUND   %02d / 09" % s.stage, 110, 184, 34, GOLD, 1)
@@ -384,9 +420,9 @@ func play():
 	box(106, 211, 290, 2, RIM)
 	small("Round score", 110, 242, 21, DIM, 1)
 	title(s.score, 110, 286, 65, CREAM, 1)
-	title("/  %d" % game.target(), 390, 290, 36, TEAL, -1)
+	title("/  %d" % target, 390, 290, 36, TEAL, -1)
 	slab(110, 337, 282, 19, INK, 4)
-	var fill = roundi(276. * s.score / game.target())
+	var fill = roundi(276. * minf(1., float(s.score) / target))
 	if fill > 5:
 		slab(113, 340, fill, 13, TEAL, 2)
 	panel(84, 408, 334, 159)
@@ -397,7 +433,7 @@ func play():
 		)
 	button("Pause", 84, 613, 161, 46, "pause", CREAM)
 	button("Rules", 84, 683, 161, 46, "help", TEAL)
-	board()
+	board(s)
 	panel(862, 48, 334, 244)
 	title("JOKERS", 885, 81, 34, GOLD, 1)
 	title("%d / 4" % s.jokers.size(), 1174, 81, 27, DIM, -1)
@@ -415,7 +451,7 @@ func play():
 	if s.jokers.size():
 		var j = Game.JOKERS[s.jokers[focus]]
 		title(j[0], 1029, 232, 26, TEAL)
-		small(j[1], 1029, 262, 16, CREAM)
+		description(j[1], 1029, 262, 310)
 	else:
 		small("Shop after each round", 1029, 246)
 	panel(862, 317, 334, 250)
@@ -443,15 +479,16 @@ func play():
 		button("<", 1035, 665, 74, 40, "left", CREAM)
 		button(">", 1122, 665, 74, 40, "right", CREAM)
 		button("Drop", 1035, 720, 161, 40, "drop", RED, -1, true, 25)
-	hand()
+	hand(s)
 
 
-func board():
-	var s = game.s
+func board(s):
 	var banner = Game.BOSSES.get(
 		s.stage, "Pick a card to drop" if s.active < 0 else "Piece in play"
 	)
-	if pick_discard:
+	if screen == "clear":
+		banner = "Target reached!"
+	elif pick_discard:
 		banner = "Choose a card to redraw"
 	title(banner, 640, 17, 22, GOLD if s.stage % 3 else RED)
 	panel(476, 31, 328, 568, GOLD, Color("342944"))
@@ -484,40 +521,73 @@ func board():
 		star(p.pos.x, p.pos.y, 4, p.color)
 
 
-func hand():
-	var s = game.s
+func hand(s):
 	for i in s.hand.size():
 		var id = s.hand[i]
 		var offset = i - (s.hand.size() - 1) * .5
 		var x = 640 + offset * 129
 		var y = 689 + abs(offset) * 5
 		var hover = false
-		if s.active < 0:
+		if s.active < 0 and screen == "play":
 			hover = area(x - 58, y - 92, 116, 183, "card", i)
 		if hover:
 			y -= 15
+		if hover and id in s.gold:
+			# Keep the landing area unobstructed while the player plans their next move.
+			panel(980, 673, 278, 90, GOLD, INK)
+			title("Gilded card", 1119, 700, 28, GOLD)
+			small("+25 before multipliers", 1119, 733, 18, CREAM)
 		card(Vector2(x, y), s.deck[id], offset * .047, 1., id in s.gold, hover)
 		if s.active < 0:
 			slab(x - 13, y + 60, 26, 27, RED if pick_discard else INK, 4)
 			title(i + 1, x, y + 73, 23, CREAM)
 
 
+func round_clear():
+	var s = cleared.board
+	play(s)
+	hits.clear()
+	if clear_time < REVEAL_START:
+		return
+	var reveal = smoothstep(REVEAL_START, REVEAL_END, clear_time)
+	box(0, 0, 1280, 800, Color(INK, reveal * .74))
+	var won = game.s.is_empty()
+	var y = 174 + roundi((1. - reveal) * 680)
+	panel(398, y, 484, 452, GOLD)
+	star(461, y + 59, 10, GOLD)
+	star(819, y + 59, 10, GOLD)
+	title("RUN COMPLETE" if won else "ROUND %d CLEAR" % s.stage, 640, y + 59, 54, GOLD)
+	title("%d / %d points" % [s.score, Game.TARGETS[s.stage - 1]], 640, y + 117, 37, CREAM)
+	var left = s.limit - s.used
+	var rows = "1 row cleared" if s.lines == 1 else "%d rows cleared" % s.lines
+	var plays = "1 play left" if left == 1 else "%d plays left" % left
+	small(rows + "    /    " + plays, 640, y + 161, 19)
+	box(443, y + 194, 394, 2, RIM)
+	if won:
+		small("Run score", 450, y + 234, 21, CREAM, 1)
+		title(s.total, 830, y + 234, 38, TEAL, -1)
+	else:
+		small("Round payout", 450, y + 234, 21, CREAM, 1)
+		title("+$%d" % game.last_bonus, 830, y + 234, 38, GOLD, -1)
+	small("Sparks banked", 450, y + 282, 21, CREAM, 1)
+	title("+%d" % cleared.sparks, 830, y + 282, 38, TEAL, -1)
+	button("Run summary" if won else "Visit Night Market", 461, y + 332, 358, 56, "continue")
+	small("Press Enter to continue", 640, y + 419, 16)
+	if clear_time < REVEAL_END:
+		hits.clear()
+
+
 func shop():
 	var s = game.s
 	title("NIGHT MARKET", 640, 60, 72, CREAM)
-	small(
-		(
-			"Round %d cleared    /    %d points    /    %d coins to spend"
-			% [s.stage, s.score, s.coins]
-		),
-		640,
-		116,
-		21,
-		GOLD
-	)
+	small("Round %d cleared    /    %d points" % [s.stage, s.score], 640, 116, 21, GOLD)
 	button("Pause", 65, 52, 143, 44, "pause", CREAM, -1, true, 27)
 	button("Deck", 226, 52, 143, 44, "deck", TEAL, -1, true, 27)
-	button("Reroll   $2", 1050, 52, 165, 44, "reroll", GOLD, -1, s.coins >= 2, 27)
+	panel(956, 22, 268, 73, GOLD, INK)
+	coin(995, 58)
+	title("Balance", 1027, 57, 28, CREAM, 1)
+	title("$%d" % s.coins, 1204, 56, 55, GOLD, -1)
+	button("Reroll   $2", 958, 110, 264, 35, "reroll", GOLD, -1, s.coins >= 2, 26)
 	for i in 3:
 		var j = s.offers[i]
 		var x = 190 + i * 300
@@ -528,7 +598,7 @@ func shop():
 		joker(Vector2(x, 266 + sin(clock * 2 + i) * 3), j)
 		var cost = Game.JOKERS[j][2]
 		var desc = Game.JOKERS[j][1]
-		small(desc, x, 397, 15, CREAM)
+		description(desc, x, 394, 248)
 		button(
 			"Full" if s.jokers.size() >= 4 else "Buy   $%d" % cost,
 			x - 104,
@@ -548,11 +618,15 @@ func shop():
 		button("Gild   $2", 986, 442, 208, 46, "gild", GOLD, -1, s.coins >= 2)
 	else:
 		title("GILDED", 1090, 333, 46, GOLD)
-	title("Your jokers   %d / 4" % s.jokers.size(), 64, 572, 33, GOLD, 1)
+	var hovered = -1
 	for i in s.jokers.size():
 		var j = s.jokers[i]
 		var x = 65 + 175 * i
-		joker(Vector2(x + 45, 676), j, .76)
+		var over = owned_joker_rect(i).has_point(pointer)
+		if over:
+			hovered = i
+			slab(x - 6, 612, 102, 141, TEAL, 6)
+		joker(Vector2(x + 45, 683 - (5 if over else 0)), j, .76)
 		button(
 			"Sell $%d" % int(Game.JOKERS[j][2] / 2.),
 			x + 99,
@@ -565,10 +639,21 @@ func shop():
 			true,
 			21
 		)
+	if hovered >= 0:
+		var info = Game.JOKERS[s.jokers[hovered]]
+		info_box(110 + 175 * hovered, 610, info[0], info[1])
+	else:
+		title("Your jokers   %d / 4" % s.jokers.size(), 64, 572, 33, GOLD, 1)
+		if not s.jokers.is_empty():
+			small("Hover a joker to see its ability", 304, 573, 17, DIM, 1)
 	var next = s.stage + 1
 	title("Target   %d" % Game.TARGETS[next - 1], 1017, 588, 42, TEAL)
 	small(Game.BOSSES.get(next, "Standard round"), 1017, 633, 17, CREAM)
 	button("Round %d   >" % next, 859, 676, 315, 58, "next", RED)
+
+
+func owned_joker_rect(i):
+	return Rect2(59 + 175 * i, 611, 102, 145)
 
 
 func deck():

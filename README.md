@@ -1,5 +1,9 @@
 # Balatris
 
+[**Download Balatris for macOS or Windows**](https://github.com/djswizzy/Balatris/releases/latest)
+
+Extract the ZIP first. Open `Balatris.app` on Mac or run `Balatris.exe` from the extracted folder on Windows. Keep the Windows files together. Both builds run without Godot. The Mac app is ad hoc signed and the Windows build is unsigned.
+
 A single-player falling-block roguelite built with Godot 4.7.2. Take a five-card hand into nine rounds, choose which piece to drop next, and build a collection of celestial jokers.
 
 ![Balatris title screen](docs/menu.png)
@@ -28,6 +32,10 @@ The deck starts with four of each of seven shapes. Take your time choosing a car
 
 Each placement earns 10 base points. The starting Familiar adds another 10. Clearing one to four rows adds 100, 280, 520 or 880 points. Consecutive clears add 50 per extra step. Gilded cards add 25 before joker multipliers. Round three starts with rubble, round six speeds up gravity and round nine adds rubble and disables redraws.
 
+When a piece lands, each scoring joker lights up and plays a sound in turn. **Last Play** shows the base points, bonuses and the exact points added by each multiplier. Bloom awards coins separately. You can choose the next card while the score counts up.
+
+![Four jokers scoring a gilded double clear](docs/scoring.png)
+
 The round summary shows your score, payout and banked sparks. Click **Visit Night Market** or press **Enter** to continue. The gold balance in the upper right tracks your spending. Hover over an owned joker to read its ability before deciding what to sell.
 
 ![Joker ability and current balance at the Night Market](docs/shop.png)
@@ -38,7 +46,8 @@ Clearing a round banks one spark, or two for a boss. Spend sparks between runs i
 
 ## Development
 
-- `scripts/run.gd` handles rules, scoring, the market, progression and saves.
+- `scripts/run.gd` handles rules, the market, progression and saves.
+- `scripts/score.gd` calculates the score and the individual joker contributions in one pass.
 - `scripts/table.gd` handles screens, effects, controls and audio.
 - `scripts/art.gd` draws the cards, tiles and interface. The animated sky uses `art/nebula.gdshader`.
 - `tools/art.py` regenerates the original pixel illustrations, icon and lettering with Python and Pillow. The PNGs are committed, so this is optional.
@@ -60,6 +69,8 @@ touch build/.gdignore
 godot --resolution 1280x800 --audio-driver Dummy --script tests/screens.gd
 godot --headless --export-release macOS build/Balatris.app
 ```
+
+The Windows standalone workflow builds and smoke-tests the executable on a Windows x64 runner. Both release archives include the Godot and font notices.
 
 ## Credits
 

@@ -12,7 +12,36 @@ func check(ok, what):
 		push_error(what)
 
 
+func scoring():
+	var result = Run.Score.new(0, 2, 1, true, 4, [6, 1, 2, 0])
+	check(result.base == 315, "Piece, double clear and gold")
+	check(result.points == 2670, "All additions applied before multipliers")
+	var ids = [0, 1, 2, 6]
+	var amounts = [10, 120, 890, 1335]
+	var total = result.base
+	for index in ids.size():
+		var step = result.steps[index]
+		total += amounts[index]
+		check(step.joker == ids[index] and step.gain == amounts[index], "Trigger %d" % index)
+		check(step.subtotal == total, "Subtotal %d" % index)
+	result = Run.Score.new(2, 1, 3, true, 4, [8, 9, 10, 11])
+	check(result.chain_points == 100 and result.points == 6345, "Chain and four multipliers")
+	result = Run.Score.new(4, 0, 0, true, 1, [11])
+	check(result.points == 52 and result.steps[0].gain == 17, "Fractional Regent bonus")
+	result = Run.Score.new(5, 2, 1, false, 2, [5, 9])
+	check(
+		result.points == 580 and result.coins == 2 and result.steps.back().gain == 0,
+		"Bloom pays coins separately"
+	)
+	for group in [[3, 4, 7], [2, 6, 8, 10], [1, 5, 9]]:
+		result = Run.Score.new(4, 0, 0, false, 1, group)
+		check(
+			result.steps.is_empty() and result.points == 10, "Exclude passive and inactive jokers"
+		)
+
+
 func _initialize():
+	scoring()
 	seed(150)
 	var g = Run.new()
 	g.path = TEST_FILE

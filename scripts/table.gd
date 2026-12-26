@@ -8,8 +8,11 @@ var back_screen = "menu"
 var gravity = 0.
 var repeat = 0.
 var direction = 0
-var flash = 0.
-var notice = ""
+const STEP_TIME = .36
+const BASE_TIME = .23
+var score_time = INF
+var shown_steps = 0
+var score_voices: Array[AudioStreamPlayer] = []
 var pick_discard = false
 var particles = []
 var inspected = 0
@@ -26,7 +29,10 @@ var effects = AudioStreamPlayer.new()
 var cues = {
 	"pick": preload("res://audio/pick.wav"),
 	"drop": preload("res://audio/drop.wav"),
-	"reward": preload("res://audio/reward.wav")
+	"reward": preload("res://audio/reward.wav"),
+	"add": preload("res://audio/add.wav"),
+	"multiply": preload("res://audio/multiply.wav"),
+	"coin": preload("res://audio/coin.wav")
 }
 
 
@@ -43,6 +49,10 @@ func _ready():
 	game.load_save()
 	add_child(music)
 	add_child(effects)
+	for i in 5:
+		var voice = AudioStreamPlayer.new()
+		score_voices.append(voice)
+		add_child(voice)
 	music.stream = preload("res://audio/afterglow.ogg")
 	music.volume_db = -6
 	if DisplayServer.get_name() != "headless":
@@ -66,7 +76,9 @@ func change(dest):
 	gravity = 0.
 	hits.clear()
 	particles.clear()
-	flash = 0.
+	score_time = INF
+	for voice in score_voices:
+		voice.stop()
 	queue_redraw()
 
 
@@ -82,6 +94,8 @@ func close_game():
 	set_process(false)
 	game.save()
 	music.stop()
+	for voice in score_voices:
+		voice.stop()
 	effects.stop()
 	# Allow the audio server to release queued streams before the tree exits.
 	await get_tree().create_timer(0.15).timeout
@@ -99,7 +113,10 @@ func _process(dt):
 				fade_in = FADE_DURATION
 	else:
 		fade_in = maxf(0.0, fade_in - dt)
-	flash = maxf(0., flash - dt)
+	if score_time != INF:
+		advance_score(dt)
+		if screen == "last_drop" and score_time >= tally_end() + .9:
+			change("result")
 	pointer = get_local_mouse_position()
 	for p in particles:
 		p.pos += p.vel * dt
@@ -137,22 +154,14 @@ func place():
 	var at = s.pos
 	var previous_stars = game.profile.stars
 	game.lock()
-	cue(
-		"reward" if game.last_rows.size() or game.s.is_empty() or game.s.phase == "shop" else "drop"
-	)
-	if s.phase == "shop" or (game.s.is_empty() and game.final.win):
-		change("clear")
+	cue("drop")
+	if s.phase == "shop" or game.s.is_empty():
+		change("clear" if s.phase == "shop" or game.final.win else "last_drop")
 		cleared = {"board": s, "sparks": game.profile.stars - previous_stars}
-	elif game.s.is_empty():
-		change("result")
-		return
-	flash = 1.12
-	notice = "+%d" % game.last_gain
-	if game.last_rows.size():
-		notice = (
-			"%d ROW%s   " % [game.last_rows.size(), "S" if game.last_rows.size() > 1 else ""]
-			+ notice
-		)
+		# Finish all triggers and leave a beat for the total before the summary.
+		clear_time = -tally_end()
+	score_time = 0.
+	shown_steps = 0
 	for i in 48 if game.last_rows.size() else 9:
 		var pos = (
 			Vector2(randf_range(490, 790), ORIGIN.y + game.last_rows[0] * CELL)
@@ -169,6 +178,38 @@ func place():
 		)
 
 
+func tally_end():
+	return BASE_TIME + STEP_TIME * game.last_play.steps.size()
+
+
+func score_cue(which, slot, pitch):
+	if game.profile.get("muted", false) or DisplayServer.get_name() == "headless":
+		return
+	var voice = score_voices[slot]
+	voice.stream = cues[which]
+	voice.pitch_scale = pitch
+	voice.volume_db = -11 if which == "reward" else -13
+	voice.play()
+
+
+func advance_score(dt):
+	var receipt = game.last_play
+	var prev = score_time
+	score_time += dt
+	while shown_steps < receipt.steps.size() and score_time >= BASE_TIME + STEP_TIME * shown_steps:
+		var step = receipt.steps[shown_steps]
+		var sound = "coin" if step.coins else ("multiply" if step.factor > 1 else "add")
+		score_cue(sound, shown_steps, 1. + .12 * shown_steps)
+		shown_steps += 1
+	if prev < tally_end() and score_time >= tally_end():
+		if receipt.rows or screen == "clear":
+			score_cue("reward", 4, 1. + .04 * receipt.rows)
+		elif shown_steps >= 2:
+			score_cue("add", 4, .8)
+	if score_time > tally_end() + 1.1:
+		score_time = INF
+
+
 func act(action, arg = -1):
 	if action not in ["drop", "mute", "inspect"]:
 		cue("reward" if action in ["buy", "perk", "gild"] else "pick")
@@ -180,6 +221,8 @@ func act(action, arg = -1):
 			game.profile.muted = not game.profile.get("muted", false)
 			music.stream_paused = game.profile.muted
 			effects.stop()
+			for voice in score_voices:
+				voice.stop()
 			game.save()
 		"new":
 			game.start()
@@ -260,6 +303,8 @@ func _input(e):
 	if k == KEY_M:
 		act("mute")
 		return
+	if screen == "last_drop":
+		return
 	if screen == "clear":
 		if k in [KEY_ENTER, KEY_KP_ENTER] and clear_time >= REVEAL_END:
 			act("continue")
@@ -317,6 +362,9 @@ func _draw():
 			play(game.s)
 		"clear":
 			round_clear()
+		"last_drop":
+			play(cleared.board)
+			hits.clear()
 		"shop":
 			shop()
 		"deck":
@@ -419,17 +467,33 @@ func play(s):
 		title("BOSS", 389, 184, 26, RED, -1)
 	box(106, 211, 290, 2, RIM)
 	small("Round score", 110, 242, 21, DIM, 1)
-	title(s.score, 110, 286, 65, CREAM, 1)
+	var display_score = s.score
+	var pulse = 0.
+	if score_time != INF:
+		display_score += animated_points() - game.last_play.points
+		pulse = 1. - smoothstep(0., .32, absf(score_time - tally_end()))
+	title(display_score, 110, 286, 65 + roundi(6 * pulse), CREAM.lerp(GOLD, pulse), 1)
 	title("/  %d" % target, 390, 290, 36, TEAL, -1)
 	slab(110, 337, 282, 19, INK, 4)
-	var fill = roundi(276. * minf(1., float(s.score) / target))
+	var fill = roundi(276. * minf(1., float(display_score) / target))
 	if fill > 5:
 		slab(113, 340, fill, 13, TEAL, 2)
+	var visible_coins = s.coins
+	if score_time != INF:
+		if game.last_play.coins and shown_steps < game.last_play.steps.size():
+			visible_coins -= game.last_play.coins
+		if screen == "clear" and score_time < tally_end():
+			visible_coins -= game.last_bonus
 	panel(84, 408, 334, 159)
 	for i in 3:
 		small(["Plays left", "Rows cleared", "Coins"][i], 110, 441 + 45 * i, 20, CREAM, 1)
 		title(
-			[s.limit - s.used, s.lines, s.coins][i], 390, 441 + 45 * i, 36, [RED, TEAL, GOLD][i], -1
+			[s.limit - s.used, s.lines, visible_coins][i],
+			390,
+			441 + 45 * i,
+			36,
+			[RED, TEAL, GOLD][i],
+			-1
 		)
 	button("Pause", 84, 613, 161, 46, "pause", CREAM)
 	button("Rules", 84, 683, 161, 46, "help", TEAL)
@@ -437,6 +501,7 @@ func play(s):
 	panel(862, 48, 334, 244)
 	title("JOKERS", 885, 81, 34, GOLD, 1)
 	title("%d / 4" % s.jokers.size(), 1174, 81, 27, DIM, -1)
+	var trigger = current_trigger()
 	var focus = inspected
 	for i in 4:
 		var x = 911 + i * 79
@@ -444,7 +509,12 @@ func play(s):
 			var hover = area(x - 36, 106, 72, 101, "inspect", i)
 			if hover:
 				focus = i
-			joker(Vector2(x, 156 - (5 if hover else 0)), s.jokers[i], .57)
+			if trigger and trigger.joker == s.jokers[i]:
+				joker_hit(x, trigger)
+				if screen != "play" or not Rect2(862, 100, 334, 110).has_point(pointer):
+					focus = i
+			else:
+				joker(Vector2(x, 156 - (5 if hover else 0)), s.jokers[i], .57)
 		else:
 			slab(x - 33, 109, 67, 94, INK)
 			star(x, 156, 7, RIM)
@@ -454,12 +524,10 @@ func play(s):
 		description(j[1], 1029, 262, 310)
 	else:
 		small("Shop after each round", 1029, 246)
-	panel(862, 317, 334, 250)
-	title("CONTROLS", 885, 351, 32, GOLD, 1)
-	for i in 5:
-		var y = 393 + i * 35
-		small(["Play card", "Move", "Rotate", "Soft drop", "Hard drop"][i], 885, y, 18, CREAM, 1)
-		title(["1 - 5", "A   D", "Q   W", "S", "Space"][i], 1171, y, 25, TEAL, -1)
+	if game.last_play and (s.active < 0 or score_time < tally_end()):
+		score_panel()
+	else:
+		controls_panel()
 	if s.active < 0:
 		button(
 			"Cancel" if pick_discard else "Redraw  %d" % s.discards,
@@ -482,12 +550,23 @@ func play(s):
 	hand(s)
 
 
+func controls_panel():
+	panel(862, 317, 334, 250)
+	title("CONTROLS", 885, 351, 32, GOLD, 1)
+	for i in 5:
+		var y = 393 + i * 35
+		small(["Play card", "Move", "Rotate", "Soft drop", "Hard drop"][i], 885, y, 18, CREAM, 1)
+		title(["1 - 5", "A   D", "Q   W", "S", "Space"][i], 1171, y, 25, TEAL, -1)
+
+
 func board(s):
 	var banner = Game.BOSSES.get(
 		s.stage, "Pick a card to drop" if s.active < 0 else "Piece in play"
 	)
 	if screen == "clear":
-		banner = "Target reached!"
+		banner = "Target reached!" if score_time >= tally_end() else "Scoring..."
+	elif screen == "last_drop":
+		banner = "Final play"
 	elif pick_discard:
 		banner = "Choose a card to redraw"
 	title(banner, 640, 17, 22, GOLD if s.stage % 3 else RED)
@@ -511,12 +590,23 @@ func board(s):
 		for b in game.cells():
 			var p = ORIGIN + Vector2(s.pos + b) * CELL
 			tile(p.x, p.y, CELL, s.deck[s.active])
-	elif flash > 0:
-		title(notice, 640, 184 + flash * 24, 42, Color(GOLD, minf(1, flash * 3)))
+	elif score_time != INF:
+		floating_total()
 	elif s.used == 0:
 		star(640, 248, 11, GOLD)
 		title("Choose a card", 640, 292, 36, CREAM)
 		small("Click or press 1 - 5", 640, 328, 17, TEAL)
+	if score_time < BASE_TIME:
+		var glow = 1. - score_time / BASE_TIME
+		for row in game.last_rows:
+			var h = CELL * glow
+			box(
+				ORIGIN.x,
+				ORIGIN.y + row * CELL + (CELL - h) * .5,
+				CELL * Game.W,
+				h,
+				Color(CREAM, glow * .88)
+			)
 	for p in particles:
 		star(p.pos.x, p.pos.y, 4, p.color)
 
@@ -551,9 +641,11 @@ func round_clear():
 		return
 	var reveal = smoothstep(REVEAL_START, REVEAL_END, clear_time)
 	box(0, 0, 1280, 800, Color(INK, reveal * .74))
+	# Keep the winning score readable alongside the payout.
+	score_panel()
 	var won = game.s.is_empty()
 	var y = 174 + roundi((1. - reveal) * 680)
-	panel(398, y, 484, 452, GOLD)
+	panel(430, y, 420, 452, GOLD)
 	star(461, y + 59, 10, GOLD)
 	star(819, y + 59, 10, GOLD)
 	title("RUN COMPLETE" if won else "ROUND %d CLEAR" % s.stage, 640, y + 59, 54, GOLD)
@@ -760,3 +852,130 @@ func dialog():
 		small("+%d sparks earned" % result.earned, 640, 399, 22, GOLD)
 		button("New run", 455, 462, 370, 56, "new", RED)
 		button("Main menu", 455, 550, 370, 53, "menu", CREAM)
+
+
+func current_trigger():
+	if score_time == INF or shown_steps == 0 or score_time >= tally_end():
+		return {}
+	return game.last_play.steps[shown_steps - 1]
+
+
+func animated_points():
+	var receipt = game.last_play
+	if shown_steps == 0:
+		return receipt.base
+	var step = receipt.steps[shown_steps - 1]
+	var age = score_time - BASE_TIME - (shown_steps - 1) * STEP_TIME
+	return step.subtotal - roundi(step.gain * (1. - smoothstep(0., .13, age)))
+
+
+func step_color(step):
+	if step.coins:
+		return GOLD
+	return RED if step.factor > 1 else TEAL
+
+
+func step_label(step):
+	if step.coins:
+		return "+$%d" % step.coins
+	if step.factor > 1:
+		return "x1.5" if step.factor == 1.5 else "x%d" % step.factor
+	return "+%d" % step.gain
+
+
+func joker_hit(x, step):
+	var progress = (score_time - BASE_TIME) / STEP_TIME - (shown_steps - 1)
+	var lift = sin(progress * PI)
+	var tint = step_color(step)
+	slab(x - 39, 101 - lift * 12, 78, 111, tint, 6)
+	joker(Vector2(x, 156 - lift * 12), step.joker, .57 + .045 * lift, -.07 * sin(progress * TAU))
+	for side in [-1, 1]:
+		star(x + side * 32, 116 - progress * 32, 3 + 4 * lift, tint)
+	slab(x - 33, 183, 66, 30, INK, 4)
+	title(step_label(step), x, 197, 30, tint)
+
+
+func floating_total():
+	var receipt = game.last_play
+	var age = score_time - tally_end()
+	var opacity = 1. - smoothstep(.32, 1., age)
+	var center = 222 - maxf(0., age) * 30
+	var bounce = sin(clampf(age / .26, 0., 1.) * PI)
+	var trigger = current_trigger()
+	var value = "+%d" % receipt.base
+	var name = "BASE"
+	var tint = CREAM
+	if receipt.rows:
+		name = "1 ROW" if receipt.rows == 1 else "%d ROWS" % receipt.rows
+	if trigger:
+		name = Game.JOKERS[trigger.joker][0]
+		if trigger.factor > 1:
+			name += "  " + step_label(trigger)
+		value = "+$%d" % trigger.coins if trigger.coins else "+%d" % trigger.gain
+		bounce = (
+			.65 * sin(PI * (score_time - BASE_TIME - (shown_steps - 1) * STEP_TIME) / STEP_TIME)
+		)
+		tint = step_color(trigger)
+	elif age >= 0:
+		name = "PLAY TOTAL"
+		value = "+%d" % receipt.points
+		tint = GOLD
+	slab(523, center - 48, 234, 98, Color(INK, opacity * .93))
+	if bounce > 0:
+		for side in [-1, 1]:
+			star(
+				640 + side * (83 + bounce * 17),
+				center + 9,
+				roundi(9 * bounce),
+				Color(tint, opacity)
+			)
+			star(
+				640 + side * (79 + bounce * 9),
+				center - 14,
+				roundi(5 * bounce),
+				Color(CREAM, opacity)
+			)
+	title(name, 640, center - 26, 28, Color(tint, opacity))
+	title(value, 640, center + 13, 60 + roundi(10 * bounce), Color(tint, opacity))
+
+
+func score_panel():
+	var receipt = game.last_play
+	var count = receipt.steps.size() if score_time == INF else shown_steps
+	var active = current_trigger()
+	var total = receipt.points if score_time == INF else animated_points()
+	panel(862, 317, 334, 250, GOLD if score_time < tally_end() else RIM)
+	title("SCORING" if score_time < tally_end() else "LAST PLAY", 883, 347, 31, GOLD, 1)
+	title("+%d" % total, 1177, 347, 37, CREAM, -1)
+	box(881, 371, 296, 2, RIM)
+	var source = "%s piece +%d" % [Game.KINDS[receipt.kind], Game.Score.PIECE_POINTS]
+	if receipt.rows:
+		source += (
+			"    %d row%s +%d"
+			% [receipt.rows, "" if receipt.rows == 1 else "s", receipt.row_points]
+		)
+	small(source, 883, 391, 16, CREAM, 1)
+	var extras = []
+	if receipt.gild_points:
+		extras.append("Gild +%d" % receipt.gild_points)
+	if receipt.chain_points:
+		extras.append("Chain +%d" % receipt.chain_points)
+	var y = 425
+	if extras:
+		small("    ".join(extras), 883, 412, 16, GOLD, 1)
+		y += 21
+	if receipt.steps.is_empty():
+		small("No jokers triggered", 1029, 482, 18, DIM)
+	for i in count:
+		var step = receipt.steps[i]
+		var tint = step_color(step)
+		var x = 883
+		if active and active.joker == step.joker:
+			slab(875, y - 15, 308, 30, INK, 3)
+			x += roundi(12 * (1. - smoothstep(0., .16, score_time - BASE_TIME - i * STEP_TIME)))
+		draw_texture_rect(portraits[step.joker], Rect2(x, y - 11, 22, 22), false)
+		title(Game.JOKERS[step.joker][0], x + 30, y - 1, 25, CREAM, 1)
+		if step.factor > 1:
+			title(step_label(step), 1068, y, 25, tint)
+		title("+$%d" % step.coins if step.coins else "+%d" % step.gain, 1175, y, 26, tint, -1)
+		y += 32

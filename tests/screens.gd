@@ -51,7 +51,7 @@ func capture():
 	s.coins = 10
 	s.score = table.game.target() - 10
 	table.act("drop")
-	await create_timer(1.3).timeout
+	await create_timer(table.tally_end() + 1.25).timeout
 	await snap("clear")
 	var click = InputEventMouseButton.new()
 	click.position = Vector2(640, 530)
@@ -88,6 +88,6 @@ func capture():
 	table.change("play")
 	table.act("card", 0)
 	table.act("drop")
-	await create_timer(1.3).timeout
+	await create_timer(table.tally_end() + 1.25).timeout
 	await snap("victory")
 	table.close_game()

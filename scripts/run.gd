@@ -1,5 +1,6 @@
 extends RefCounted
 
+const Score = preload("res://scripts/score.gd")
 const W = 10
 const H = 18
 const KINDS = ["I", "O", "T", "L", "J", "S", "Z"]
@@ -37,7 +38,7 @@ var profile = {"stars": 0, "ranks": [0, 0, 0, 0], "best": 0}
 var s = {}
 var path = FILE
 var warning = ""
-var last_gain = 0
+var last_play: Score
 var last_rows = []
 var last_bonus = 0
 var final = {}
@@ -93,6 +94,7 @@ func empty_row():
 
 
 func begin_round():
+	last_play = null
 	s.phase = "play"
 	s.score = 0
 	s.grid = []
@@ -235,27 +237,10 @@ func lock():
 	var n = last_rows.size()
 	s.lines += n
 	s.combo = s.combo + 1 if n else 0
-	var gilded = card in s.gold
-	var base = 10 + [0, 100, 280, 520, 880][n] + maxi(s.combo - 1, 0) * 50
-	base += (25 if gilded else 0) + (10 if has(0) else 0) + (60 * n if has(1) else 0)
-	var mult = 1.0
-	if has(2) and kind in [0, 1]:
-		mult *= 3
-	if has(6) and n >= 2:
-		mult *= 2
-	if has(8) and gilded:
-		mult *= 3
-	if has(9) and kind in [2, 5, 6]:
-		mult *= 2
-	if has(10) and s.used % 4 == 0:
-		mult *= 3
-	if has(11):
-		mult *= 1.5
-	if has(5):
-		s.coins += n
-	last_gain = int(base * mult)
-	s.score += last_gain
-	s.total += last_gain
+	last_play = Score.new(kind, n, s.combo, card in s.gold, s.used, s.jokers)
+	s.coins += last_play.coins
+	s.score += last_play.points
+	s.total += last_play.points
 	if s.score >= target():
 		var reward = 2 if s.stage % 3 == 0 else 1
 		profile.stars += reward
